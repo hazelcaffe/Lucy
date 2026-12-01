@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8096/health","expect":"Healthy","timeout":300},{"http":"http://{ip}:8096/System/Info/Public","expect":"ServerName"}]}

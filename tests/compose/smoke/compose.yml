@@ -1,0 +1,26 @@
+services:
+  web:
+    image: nginx:alpine
+    ports: ["8080:80"]
+    volumes:
+      - ./html:/usr/share/nginx/html:ro
+    depends_on:
+      cache:
+        condition: service_healthy
+    restart: unless-stopped
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [cachedata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+    restart: always
+  client:
+    image: alpine:3.22
+    command: ["sh", "-c", "while true; do echo \"incr $$(redis-cli 2>/dev/null)\"; (printf 'INCR hits\\r\\n'; sleep 1) | nc cache 6379; wget -qO- http://web/ | head -c 40; echo; sleep 5; done"]
+    depends_on: [web]
+    restart: always
+volumes:
+  cachedata:

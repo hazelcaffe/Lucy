@@ -1,0 +1,9 @@
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    volumes: [config:/config]
+    environment:
+      TZ: Europe/Berlin
+    network_mode: host
+    restart: unless-stopped
+volumes: {config: {}}

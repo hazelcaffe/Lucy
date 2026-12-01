@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8010/core/install.php","expect":"Drupal","timeout":180},{"exec":["postgres","pg_isready","-U","postgres"],"expect":"accepting"}]}

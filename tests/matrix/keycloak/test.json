@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8007/realms/master","expect":"\"realm\":\"master\"","timeout":400},{"http":"http://{ip}:8007/realms/master/protocol/openid-connect/token","method":"POST","form":{"grant_type":"password","client_id":"admin-cli","username":"admin","password":"admin"},"expect":"access_token"}]}

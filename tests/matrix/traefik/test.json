@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:80/","headers":{"Host":"whoami.lucy.test"},"expect":"Hostname:","timeout":180},{"http":"http://{ip}:8080/api/http/routers","expect":"whoami"}]}

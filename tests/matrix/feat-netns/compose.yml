@@ -1,0 +1,13 @@
+services:
+  web:
+    image: nginx:alpine
+    ports: ["8022:80"]
+  sidecar:
+    image: alpine:3.22
+    network_mode: "service:web"
+    command: ["sleep", "infinity"]
+    depends_on: [web]
+  hostnet:
+    image: alpine:3.22
+    network_mode: host
+    command: ["sleep", "infinity"]

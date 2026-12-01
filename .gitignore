@@ -1,0 +1,10 @@
+/tests/mailcow-dockerized/
+/build/
+/out/
+*.tar
+*.tar.zst
+*.run
+__pycache__/
+/tests/matrix/results/*.log
+/tests/matrix/results-prev/
+/tests/matrix/results/

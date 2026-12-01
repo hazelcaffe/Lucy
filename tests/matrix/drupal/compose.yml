@@ -1,0 +1,16 @@
+services:
+  drupal:
+    image: drupal:10-apache
+    ports: ["8010:80"]
+    volumes:
+      - modules:/var/www/html/modules
+      - sites:/var/www/html/sites
+    depends_on: [postgres]
+    restart: always
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: example
+    volumes: [pg:/var/lib/postgresql/data]
+    restart: always
+volumes: {modules: {}, sites: {}, pg: {}}

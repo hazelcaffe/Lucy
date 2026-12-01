@@ -1,0 +1,481 @@
+package main
+
+// native backend: no container runtime at all. Every service is a systemd
+// unit whose root directory is the image's flattened filesystem, running in
+// its own network namespace (veth on a per-network bridge with the compose
+// IP), its own PID namespace (systemd >= 257) and UTS namespace. The host is
+// the "docker host": it owns the bridges, does NAT and publishes ports.
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type nativeBackend struct {
+	sdVersion int
+}
+
+func (b *nativeBackend) Name() string { return "native" }
+
+func systemdVersion() int {
+	out, err := runOut("systemctl", "--version")
+	if err != nil {
+		return 0
+	}
+	m := regexp.MustCompile(`systemd (\d+)`).FindStringSubmatch(out)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+func ensurePackages(bins map[string]string) error {
+	var missing []string
+	for bin, pkg := range bins {
+		if _, err := exec.LookPath(bin); err != nil {
+			missing = append(missing, pkg)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	fmt.Printf("    installing %s\n", strings.Join(missing, " "))
+	switch {
+	case fileExists("/usr/bin/apt-get"):
+		os.Setenv("DEBIAN_FRONTEND", "noninteractive")
+		run("apt-get", "update")
+		return runLive("apt-get", append([]string{"install", "-y", "--no-install-recommends"}, missing...)...)
+	case fileExists("/sbin/apk"):
+		return runLive("apk", append([]string{"add"}, missing...)...)
+	case fileExists("/usr/bin/dnf"):
+		return runLive("dnf", append([]string{"install", "-y"}, missing...)...)
+	}
+	return fmt.Errorf("please install: %s", strings.Join(missing, " "))
+}
+
+func (b *nativeBackend) PrepareHost(d *deployer) error {
+	b.sdVersion = systemdVersion()
+	if b.sdVersion == 0 {
+		return fmt.Errorf("the native backend needs systemd (use --backend lxc on non-systemd hosts)")
+	}
+	if b.sdVersion < 240 {
+		return fmt.Errorf("systemd %d is too old for the native backend (need >= 240)", b.sdVersion)
+	}
+	if err := ensurePackages(map[string]string{"ip": "iproute2", "iptables": "iptables", "nsenter": "util-linux"}); err != nil {
+		return err
+	}
+	for _, m := range []string{"nf_tables", "nft_chain_nat", "nf_nat", "xt_addrtype", "xt_conntrack", "xt_MASQUERADE", "veth", "bridge"} {
+		run("modprobe", m)
+	}
+	os.MkdirAll("/run/netns", 0755)
+	fmt.Printf("    systemd %d (pid namespaces: %v)\n", b.sdVersion, b.sdVersion >= 257)
+	return nil
+}
+
+func (b *nativeBackend) EnsureNetworks(d *deployer) error { return bringUpBridges(d.m) }
+
+func (b *nativeBackend) RemoveNetworks(d *deployer) error {
+	for _, name := range d.m.Order {
+		netnsDown(d.m.Project, name)
+	}
+	for _, n := range d.m.Networks {
+		if fileExists("/sys/class/net/" + n.Bridge) {
+			run("ip", "link", "del", n.Bridge)
+		}
+	}
+	return nil
+}
+
+func (b *nativeBackend) CreateRouter(d *deployer) error { return (&lxcBackend{}).CreateRouter(d) }
+
+func unitName(project, svc string) string {
+	return "lucy-" + sanitizeHostname(project) + "-" + sanitizeHostname(svc) + ".service"
+}
+
+func netnsName(project, svc string) string { return "lucy-" + shortHash(project+"/"+svc, 10) }
+
+func sdQuote(s string) string {
+	if !strings.ContainsAny(s, " \t\"'\\") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// netnsTargetSvc returns the service whose netns svc joins (network_mode service:x).
+func netnsTargetSvc(d *deployer, svc *Service) string {
+	if strings.HasPrefix(svc.NetworkMode, "service:") || strings.HasPrefix(svc.NetworkMode, "container:") {
+		t := svc.NetworkMode[strings.Index(svc.NetworkMode, ":")+1:]
+		if _, ok := d.svcIdx[t]; ok {
+			return t
+		}
+		for _, o := range d.m.Services {
+			if o.ContainerName == t {
+				return o.Name
+			}
+		}
+	}
+	return ""
+}
+
+func (b *nativeBackend) Create(d *deployer, svc *Service, ct *DeployCT, order int) error {
+	img, ok := d.m.Images[svc.Image]
+	if !ok {
+		return fmt.Errorf("image %s missing from bundle", svc.Image)
+	}
+	unit := unitName(d.m.Project, svc.Name)
+	ct.LXCName = unit
+	rootfs := filepath.Join(d.root, "rootfs", svc.Name)
+	if fileExists(rootfs) {
+		run("systemctl", "stop", unit)
+		os.RemoveAll(rootfs)
+	}
+	os.MkdirAll(rootfs, 0755)
+	if err := extractTarZst(filepath.Join(d.root, img.File), rootfs); err != nil {
+		return fmt.Errorf("extract %s: %v", img.File, err)
+	}
+	// systemd mounts an empty tmpfs on /run: keep the image's /run content as
+	// a seed that lucy-init copies back on every start
+	runDir := filepath.Join(rootfs, resolveInRoot(rootfs, "/run"))
+	if st, err := os.Stat(runDir); err == nil && st.IsDir() && !isDirEmpty(runDir) {
+		seed := filepath.Join(rootfs, ".lucy", "run-seed")
+		os.MkdirAll(seed, 0755)
+		run("cp", "-a", runDir+"/.", seed+"/")
+	}
+	lines, _, err := d.mountsFor(svc, rootfs)
+	if err != nil {
+		return err
+	}
+	var u strings.Builder
+	w := func(format string, a ...any) { fmt.Fprintf(&u, format+"\n", a...) }
+	w("# generated by lucy: service %s of compose project %s (image %s)", svc.Name, d.m.Project, svc.ImageRef)
+	w("[Unit]")
+	w("Description=lucy %s/%s (%s)", d.m.Project, svc.Name, svc.ImageRef)
+	w("After=network-online.target lucy-%s-net.service", sanitizeHostname(d.m.Project))
+	w("Requires=lucy-%s-net.service", sanitizeHostname(d.m.Project))
+	if needsShim(d.m) {
+		w("After=lucy-shim-%s.service", d.m.Project)
+	}
+	deps := sortedKeys(svc.DependsOn)
+	for _, dep := range deps {
+		if _, ok := d.svcIdx[dep]; ok {
+			w("After=%s", unitName(d.m.Project, dep))
+		}
+	}
+	w("PartOf=lucy-%s.target", sanitizeHostname(d.m.Project))
+	w("")
+	w("[Service]")
+	w("Type=simple")
+	w("ExecStart=/.lucy/init")
+	w("RootDirectory=%s", sdQuote(rootfs))
+	w("MountAPIVFS=yes")
+	if b.sdVersion >= 257 {
+		w("PrivatePIDs=yes")
+	}
+	if b.sdVersion >= 248 {
+		w("PrivateIPC=yes")
+	}
+	if !svc.Privileged && len(svc.Devices) == 0 {
+		w("PrivateDevices=yes")
+	}
+	for _, dv := range svc.Devices {
+		perms := strings.ReplaceAll(dv.Perms, "m", "m")
+		if perms == "" {
+			perms = "rwm"
+		}
+		w("DeviceAllow=%s %s", dv.Host, strings.ReplaceAll(perms, "m", "m"))
+	}
+	switch {
+	case svc.NetworkMode == "host":
+		// share the host's network namespace, exactly like docker
+	case svc.NetworkMode == "none":
+		w("PrivateNetwork=yes")
+	default:
+		owner := svc.Name
+		if t := netnsTargetSvc(d, svc); t != "" {
+			owner = t
+			w("After=%s", unitName(d.m.Project, t))
+			w("BindsTo=%s", unitName(d.m.Project, t))
+		}
+		// the namespace is created by lucy-<project>-net.service (systemd
+		// enters NetworkNamespacePath before any Exec* command runs)
+		w("NetworkNamespacePath=/run/netns/%s", netnsName(d.m.Project, owner))
+	}
+	for _, l := range lines {
+		tgt := l.target
+		if !strings.HasPrefix(tgt, "/") {
+			tgt = "/" + tgt
+		}
+		precreate(rootfs, tgt, l)
+		if l.fstype == "tmpfs" {
+			var opts []string
+			for _, o := range strings.Split(l.opts, ",") {
+				if o != "" && !strings.HasPrefix(o, "create=") {
+					opts = append(opts, o)
+				}
+			}
+			w("TemporaryFileSystem=%s", sdQuote(tgt+":"+strings.Join(opts, ",")))
+			continue
+		}
+		src := l.src
+		if strings.Contains(l.opts, "optional") {
+			src = "-" + src
+		}
+		if strings.Contains(","+l.opts+",", ",ro,") {
+			w("BindReadOnlyPaths=%s", sdQuote(src+":"+tgt))
+		} else {
+			w("BindPaths=%s", sdQuote(src+":"+tgt))
+		}
+	}
+	w("KillMode=mixed")
+	w("KillSignal=SIGTERM")
+	grace := svc.StopGrace
+	if grace <= 0 {
+		grace = 10
+	}
+	w("TimeoutStopSec=%d", int(grace)+15)
+	w("TimeoutStartSec=infinity")
+	w("Restart=on-abnormal")
+	w("RestartSec=2")
+	w("LimitNOFILE=1048576")
+	w("LimitNPROC=infinity")
+	w("LimitCORE=infinity")
+	w("LimitMEMLOCK=infinity")
+	if svc.MemLimit > 0 {
+		w("MemoryMax=%d", svc.MemLimit)
+	}
+	if svc.Cpus > 0 {
+		w("CPUQuota=%d%%", int(svc.Cpus*100))
+	}
+	if svc.PidsLimit > 0 {
+		w("TasksMax=%d", svc.PidsLimit)
+	} else {
+		w("TasksMax=infinity")
+	}
+	w("")
+	w("[Install]")
+	w("WantedBy=lucy-%s.target", sanitizeHostname(d.m.Project))
+	return os.WriteFile("/etc/systemd/system/"+unit, []byte(u.String()), 0644)
+}
+
+// precreate makes sure a mount point exists inside the root filesystem.
+func precreate(rootfs, target string, l mountLine) {
+	p := filepath.Join(rootfs, target)
+	if fileExists(p) {
+		return
+	}
+	if strings.Contains(l.opts, "create=file") {
+		os.MkdirAll(filepath.Dir(p), 0755)
+		os.WriteFile(p, nil, 0644)
+		return
+	}
+	os.MkdirAll(p, 0755)
+}
+
+func (b *nativeBackend) Start(ct *DeployCT) error {
+	if ok, _ := b.Running(ct); ok {
+		return nil
+	}
+	run("systemctl", "reset-failed", ct.LXCName)
+	return run("systemctl", "start", "--no-block", ct.LXCName)
+}
+
+func (b *nativeBackend) Stop(ct *DeployCT, timeout int) error {
+	return run("systemctl", "stop", ct.LXCName)
+}
+
+func (b *nativeBackend) Destroy(ct *DeployCT) error {
+	run("systemctl", "stop", ct.LXCName)
+	run("systemctl", "disable", ct.LXCName)
+	os.Remove("/etc/systemd/system/" + ct.LXCName)
+	return nil
+}
+
+func (b *nativeBackend) Running(ct *DeployCT) (bool, int) {
+	out, err := runOut("systemctl", "show", "-p", "ActiveState", "-p", "MainPID", ct.LXCName)
+	if err != nil {
+		return false, 0
+	}
+	active, pid := false, 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "ActiveState=") {
+			s := strings.TrimPrefix(l, "ActiveState=")
+			active = s == "active" || s == "reloading" || s == "deactivating"
+		}
+		if strings.HasPrefix(l, "MainPID=") {
+			pid, _ = strconv.Atoi(strings.TrimPrefix(l, "MainPID="))
+		}
+	}
+	if !active || pid == 0 {
+		return false, 0
+	}
+	return true, pid
+}
+
+func (b *nativeBackend) AttachCmd(ct *DeployCT, args []string) []string {
+	_, pid := b.Running(ct)
+	return append([]string{"nsenter", "-t", strconv.Itoa(pid), "-m", "-u", "-i", "-n", "-p", "-r", "-w", "--"}, args...)
+}
+
+func (b *nativeBackend) Finalize(d *deployer) error {
+	p := sanitizeHostname(d.m.Project)
+	rt := filepath.Join(d.root, "bin", "lucy-rt")
+	net := fmt.Sprintf(`[Unit]
+Description=lucy project %s: bridges, NAT and published ports
+After=network-online.target
+Wants=network-online.target
+Before=lucy-%s.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%s net-up %s
+ExecStop=%s net-down %s
+
+[Install]
+WantedBy=lucy-%s.target
+`, d.m.Project, p, rt, d.m.Project, rt, d.m.Project, p)
+	tgt := fmt.Sprintf(`[Unit]
+Description=lucy project %s (docker compose converted to native systemd services)
+Wants=lucy-%s-net.service
+After=lucy-%s-net.service
+
+[Install]
+WantedBy=multi-user.target
+`, d.m.Project, p, p)
+	os.WriteFile("/etc/systemd/system/lucy-"+p+"-net.service", []byte(net), 0644)
+	os.WriteFile("/etc/systemd/system/lucy-"+p+".target", []byte(tgt), 0644)
+	run("systemctl", "daemon-reload")
+	run("systemctl", "enable", "lucy-"+p+".target", "lucy-"+p+"-net.service")
+	for _, name := range d.m.Order {
+		run("systemctl", "enable", unitName(d.m.Project, name))
+	}
+	if err := installShimUnit(d, "lucy-"+p+".target"); err != nil {
+		return err
+	}
+	return run("systemctl", "start", "lucy-"+p+"-net.service")
+}
+
+func (b *nativeBackend) Uninstall(d *deployer) error {
+	p := sanitizeHostname(d.m.Project)
+	removeUnit("lucy-shim-" + d.m.Project + ".service")
+	for _, u := range []string{"lucy-" + p + ".target", "lucy-" + p + "-net.service"} {
+		run("systemctl", "stop", u)
+		run("systemctl", "disable", u)
+		os.Remove("/etc/systemd/system/" + u)
+	}
+	run("systemctl", "daemon-reload")
+	os.RemoveAll(filepath.Join(d.root, "rootfs"))
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// host-side helpers invoked from the units
+// ---------------------------------------------------------------------------
+
+// cmdNetnsUp creates the service's network namespace and veth links (idempotent).
+func cmdNetnsUp(args []string) {
+	if len(args) < 2 {
+		fatalf("usage: netns-up <project> <service>")
+	}
+	dp, err := openDeployment(args[0])
+	if err != nil {
+		fatalf("%v", err)
+	}
+	svc := dp.svcIdx[args[1]]
+	if svc == nil {
+		fatalf("unknown service %s", args[1])
+	}
+	netnsUp(dp, svc)
+}
+
+func netnsUp(dp *deployment, svc *Service) {
+	ns := netnsName(dp.m.Project, svc.Name)
+	if !fileExists("/run/netns/" + ns) {
+		if err := run("ip", "netns", "add", ns); err != nil {
+			fatalf("%v", err)
+		}
+	}
+	for i, na := range svc.Networks {
+		nw := dp.netByName(na.Network)
+		if nw == nil {
+			continue
+		}
+		hostIf := "lv" + shortHash(dp.m.Project+"/"+svc.Name+"/"+na.Network, 10)
+		peer := "lp" + shortHash(dp.m.Project+"/"+svc.Name+"/"+na.Network, 10)
+		eth := fmt.Sprintf("eth%d", i)
+		if out, _ := runOut("ip", "-n", ns, "link", "show", eth); strings.Contains(out, eth) && fileExists("/sys/class/net/"+hostIf) {
+			run("ip", "link", "set", hostIf, "master", nw.Bridge, "up")
+			continue
+		}
+		run("ip", "-n", ns, "link", "del", eth)
+		if fileExists("/sys/class/net/" + hostIf) {
+			run("ip", "link", "del", hostIf)
+		}
+		if err := run("ip", "link", "add", hostIf, "type", "veth", "peer", "name", peer); err != nil {
+			fatalf("%v", err)
+		}
+		if nw.MTU > 0 {
+			run("ip", "link", "set", hostIf, "mtu", strconv.Itoa(nw.MTU))
+			run("ip", "link", "set", peer, "mtu", strconv.Itoa(nw.MTU))
+		}
+		if err := run("ip", "link", "set", peer, "netns", ns); err != nil {
+			fatalf("%v", err)
+		}
+		if err := run("ip", "-n", ns, "link", "set", peer, "name", eth, "address", na.MAC); err != nil {
+			fatalf("%v", err)
+		}
+		if err := run("ip", "link", "set", hostIf, "master", nw.Bridge, "up"); err != nil {
+			fatalf("%v", err)
+		}
+	}
+	run("ip", "-n", ns, "link", "set", "lo", "up")
+}
+
+func netnsDown(project, svc string) {
+	ns := netnsName(project, svc)
+	if fileExists("/run/netns/" + ns) {
+		run("ip", "netns", "del", ns)
+	}
+}
+
+// cmdNetUp brings up bridges + NAT for native/lxc projects (boot time).
+func cmdNetUp(args []string) {
+	p, _ := projectArg(args)
+	dp, err := openDeployment(p)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if err := bringUpBridges(dp.m); err != nil {
+		fatalf("%v", err)
+	}
+	if out, err := runOut("sh", filepath.Join(dp.root, "router.sh")); err != nil {
+		fatalf("router: %v %s", err, out)
+	}
+	if dp.st.Backend == "native" {
+		for _, name := range dp.m.Order {
+			svc := dp.svcIdx[name]
+			if svc.NetworkMode == "" || svc.NetworkMode == "bridge" {
+				netnsUp(dp, svc)
+			}
+		}
+	}
+	os.MkdirAll(dp.stateDir("_router"), 0755)
+	writeJSONAtomic(filepath.Join(dp.stateDir("_router"), "state.json"), &RunState{Status: "running", BootID: bootID(), StartedAt: nowRFC()})
+}
+
+func cmdNetDown(args []string) {
+	p, _ := projectArg(args)
+	dp, err := openDeployment(p)
+	if err != nil {
+		return
+	}
+	dp.removeLXCRules()
+}

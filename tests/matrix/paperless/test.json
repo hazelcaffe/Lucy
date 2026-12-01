@@ -1,0 +1,1 @@
+{"checks": [{"http": "http://{ip}:8006/api/documents/?format=json", "auth": "admin:lucy-paperless", "expect": "\"count\"", "timeout": 600}]}

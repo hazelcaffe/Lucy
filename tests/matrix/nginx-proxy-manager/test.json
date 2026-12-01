@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:81/api/","expect":"\"status\":\"OK\"","timeout":300},{"http":"http://{ip}:80/","expect":"Congratulations|nginx","status":[200,404]}]}

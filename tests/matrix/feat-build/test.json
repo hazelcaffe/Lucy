@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8020/","expect":"\"greeting\": \"hi-lucy\".*\"from_env_file\": \"hello-from-env-file\".*\"secret\": \"s3cr3t-api-key\".*\"config\": \"mode=lucy-config\".*\"seeded\": \"seeded-by-init-job\".*\"uid\": 1234","timeout":240},{"http":"http://{ip}:8021/","expect":"nginx"},{"state":["seed","exited(0)"]},{"state":["app","running"],"health":"healthy"}]}

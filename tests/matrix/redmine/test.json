@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8012/","expect":"Redmine","timeout":400}]}

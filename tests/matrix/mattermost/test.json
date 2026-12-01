@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8065/api/v4/system/ping","expect":"\"status\":\"OK\"","timeout":400}]}

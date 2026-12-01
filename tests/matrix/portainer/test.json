@@ -1,0 +1,1 @@
+{"checks": [{"http": "http://{ip}:9000/api/system/status", "expect": "Version", "timeout": 180}, {"portainer_docker": true}]}

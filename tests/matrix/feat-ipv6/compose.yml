@@ -1,0 +1,13 @@
+services:
+  a:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+  b:
+    image: nginx:alpine
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.31.66.0/24
+        - subnet: fd00:1ac9:66::/64

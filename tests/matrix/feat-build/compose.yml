@@ -1,0 +1,33 @@
+services:
+  seed:
+    image: alpine:3.22
+    command: ["sh", "-c", "echo seeded-by-init-job > /seed/seed.txt"]
+    volumes: [seed:/seed]
+  cache:
+    image: redis:7-alpine
+  app:
+    build: ./app
+    env_file: app.env
+    environment:
+      GREETING: hi-lucy
+    ports: ["8020:8000"]
+    secrets: [api_key]
+    configs:
+      - source: appconf
+        target: /etc/app/app.conf
+    volumes: [seed:/seed:ro]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      cache: {condition: service_started}
+    restart: unless-stopped
+  web:
+    image: nginx:alpine
+    ports: ["8021:80"]
+    depends_on:
+      app: {condition: service_healthy}
+secrets:
+  api_key: {file: ./api_key.txt}
+configs:
+  appconf:
+    content: "mode=lucy-config"
+volumes: {seed: {}}

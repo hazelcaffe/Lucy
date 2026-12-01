@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:9200/_cluster/health","expect":"\"status\":\"(green|yellow)\"","timeout":400},{"http":"http://{ip}:9200/lucy/_doc/1?refresh=true","method":"PUT","json":{"msg":"hello lucy"},"expect":"\"result\":\"(created|updated)\""},{"http":"http://{ip}:5601/api/status","expect":"\"level\":\"available\"","timeout":600}]}

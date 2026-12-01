@@ -1,0 +1,26 @@
+services:
+  broker:
+    image: docker.io/library/redis:7
+    restart: unless-stopped
+    volumes: [redisdata:/data]
+  db:
+    image: docker.io/library/postgres:16
+    restart: unless-stopped
+    volumes: [pgdata:/var/lib/postgresql/data]
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: paperless
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    restart: unless-stopped
+    depends_on: [db, broker]
+    ports: ["8006:8000"]
+    volumes: [data:/usr/src/paperless/data, media:/usr/src/paperless/media]
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: lucy-paperless
+      PAPERLESS_SECRET_KEY: lucy-test-secret-key-0123456789abcdef0123456789
+volumes: {data: {}, media: {}, pgdata: {}, redisdata: {}}

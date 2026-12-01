@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:15672/api/overview","auth":"lucy:lucy","expect":"rabbitmq_version","timeout":300},{"tcp":5672}]}

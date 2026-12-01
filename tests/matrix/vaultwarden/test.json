@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8004/alive","expect":"20","timeout":180},{"http":"http://{ip}:8004/","expect":"Vaultwarden|Bitwarden"}]}

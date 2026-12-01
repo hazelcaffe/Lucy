@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:5678/healthz","expect":"ok","timeout":240}]}

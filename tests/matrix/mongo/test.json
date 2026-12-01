@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8081/","auth":"lucy:lucy","expect":"Mongo Express|admin","timeout":240},{"exec":["mongo","mongosh","-u","root","-p","example","--quiet","--eval","db.getSiblingDB(\"lucy\").t.insertOne({a:1}); print(db.getSiblingDB(\"lucy\").t.countDocuments())"],"expect":"[1-9]"}]}

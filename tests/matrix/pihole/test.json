@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8005/admin/login","expect":"Pi-hole","timeout":300},{"dns":"example.com","port":53,"timeout":120},{"dns":"example.com","port":53,"proto":"tcp"}]}

@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8022/","expect":"nginx","timeout":120},{"exec":["sidecar","wget","-qO-","http://127.0.0.1/"],"expect":"Welcome to nginx"},{"exec":["hostnet","sh","-c","ip -4 addr | grep -c inet"],"expect":"[2-9]"},{"exec":["hostnet","wget","-qO-","http://{ip}:8022/"],"expect":"Welcome to nginx"}]}

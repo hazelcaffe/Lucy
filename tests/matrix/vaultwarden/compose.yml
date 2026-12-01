@@ -1,0 +1,10 @@
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    environment:
+      DOMAIN: "http://localhost:8004"
+      SIGNUPS_ALLOWED: "true"
+    volumes: [vw:/data]
+    ports: ["8004:80"]
+    restart: unless-stopped
+volumes: {vw: {}}

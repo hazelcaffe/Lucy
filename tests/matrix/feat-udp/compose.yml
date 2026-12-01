@@ -1,0 +1,18 @@
+services:
+  coredns:
+    image: coredns/coredns:latest
+    command: ["-conf", "/Corefile"]
+    configs:
+      - source: corefile
+        target: /Corefile
+    ports: ["1053:53/udp", "1053:53/tcp"]
+configs:
+  corefile:
+    content: |
+      .:53 {
+        hosts {
+          10.20.30.40 lucy.example
+          fallthrough
+        }
+        forward . 1.1.1.1
+      }

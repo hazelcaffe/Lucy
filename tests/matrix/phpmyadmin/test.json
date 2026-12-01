@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8008/","expect":"phpMyAdmin","timeout":180},{"http":"http://{ip}:8009/","expect":"Adminer"},{"exec":["db","mariadb","-uroot","-plucy","-e","select 41+1"],"expect":"42","timeout":120}]}

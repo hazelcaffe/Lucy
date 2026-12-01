@@ -1,0 +1,8 @@
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -master.volumeSizeLimitMB=64
+    ports: ["9333:9333", "8333:8333", "8888:8888"]
+    volumes: [data:/data]
+    restart: always
+volumes: {data: {}}

@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:8123/manifest.json","expect":"Home Assistant","timeout":400}]}

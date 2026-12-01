@@ -1,0 +1,1 @@
+{"checks": [{"http": "http://{ip}:9333/cluster/status", "expect": "IsLeader", "timeout": 180}, {"http": "http://{ip}:8888/", "expect": "SeaweedFS|Filer|Entries", "headers": {"Accept": "text/html"}, "timeout": 120}, {"http": "http://{ip}:8333/", "expect": "ListAllMyBucketsResult|Error", "status": [200, 403], "timeout": 60}]}

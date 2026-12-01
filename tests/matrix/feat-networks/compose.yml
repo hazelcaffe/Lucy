@@ -1,0 +1,22 @@
+services:
+  proxy:
+    image: nginx:alpine
+    networks: [frontend, backend]
+    ports: ["8023:80"]
+  db:
+    image: redis:7-alpine
+    networks:
+      backend:
+        aliases: [database]
+  outsider:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+    networks: [frontend]
+  internal-only:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+    networks: [backend]
+networks:
+  frontend: {}
+  backend:
+    internal: true

@@ -1,0 +1,40 @@
+services:
+  crasher:
+    image: alpine:3.22
+    command: ["sh", "-c", "echo crash; exit 3"]
+    restart: on-failure:2
+  oneshot:
+    image: alpine:3.22
+    command: ["sh", "-c", "echo done"]
+  sick:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 2s
+      retries: 2
+  nonroot:
+    image: alpine:3.22
+    user: "1000:1000"
+    command: ["sleep", "infinity"]
+    read_only: true
+    tmpfs: ["/scratch:size=16m"]
+  nocaps:
+    image: alpine:3.22
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    command: ["sleep", "infinity"]
+    stop_signal: SIGINT
+    stop_grace_period: 3s
+  limited:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]
+    mem_limit: 128m
+    ulimits:
+      nofile: {soft: 1234, hard: 2345}
+    sysctls:
+      net.core.somaxconn: "777"
+    extra_hosts:
+      - "custom.lucy.test:10.9.8.7"
+    hostname: limited-host
+    domainname: lucy.test

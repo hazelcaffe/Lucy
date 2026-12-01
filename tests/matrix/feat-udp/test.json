@@ -1,0 +1,1 @@
+{"checks":[{"dns":"lucy.example","port":1053,"expect":"10.20.30.40","timeout":120},{"dns":"lucy.example","port":1053,"proto":"tcp","expect":"10.20.30.40"}]}

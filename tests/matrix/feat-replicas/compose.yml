@@ -1,0 +1,8 @@
+services:
+  whoami:
+    image: traefik/whoami
+    deploy:
+      replicas: 3
+  client:
+    image: alpine:3.22
+    command: ["sleep", "infinity"]

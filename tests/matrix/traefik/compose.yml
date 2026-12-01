@@ -1,0 +1,27 @@
+services:
+  traefik:
+    image: traefik:v3.3
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --api.insecure=true
+      - --ping=true
+    ports: ["80:80", "8080:8080"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 3s
+    restart: always
+  whoami:
+    # starts only after traefik is up, so traefik must learn about it from
+    # Docker events (regression test for the events stream)
+    image: traefik/whoami
+    depends_on:
+      traefik: {condition: service_healthy}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.whoami.rule=Host(`whoami.lucy.test`)
+      - traefik.http.routers.whoami.entrypoints=web
+    restart: always

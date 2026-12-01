@@ -1,0 +1,1 @@
+{"checks":[{"http":"http://{ip}:3001/","expect":"Uptime Kuma|uptime","timeout":240}]}

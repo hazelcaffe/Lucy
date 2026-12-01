@@ -1,0 +1,1 @@
+{"checks":[{"exec":["client","sh","-c","nslookup whoami 127.0.0.11 | grep -c \"^Address: 1\""],"expect":"^3","timeout":120},{"exec":["client","sh","-c","for i in 1 2 3 4 5 6 7 8 9; do wget -qO- http://whoami/ | grep Hostname; done | sort -u | wc -l"],"expect":"[1-3]"}]}
